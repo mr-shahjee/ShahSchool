@@ -4,6 +4,7 @@ using Infrastructure.Identity.Models;
 using Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Infrastructure.Contexts
 {
@@ -32,6 +33,7 @@ namespace Infrastructure.Contexts
                     // Default Roles > Assign permission/claims
                     await InitializeDefaultRolesAsync(cancellationToken);
                     // Users > Assign roles
+                    await InitializeAdminUserAsync();
                 }
             }
 
@@ -59,7 +61,7 @@ namespace Infrastructure.Contexts
                 {
                     // Assign Admin Permission
                     await AssignPermissionToRoles(SchoolPermissions.Admin, incomingRole, ct);
-                    if (_tenantInfoContextAccessor.MultiTenantContext.TenantInfo.Id == TenancyConstants.Root)
+                    if (_tenantInfoContextAccessor.MultiTenantContext.TenantInfo.Id == TenancyConstants.Root.Id)
                     {
                         await AssignPermissionToRoles(SchoolPermissions.Root, incomingRole, ct);
                     }
@@ -73,7 +75,7 @@ namespace Infrastructure.Contexts
             var currentClaims = await _roleManager.GetClaimsAsync(role);
             foreach (var rolePermission in rolePermissions)
             {
-                if (currentClaims.Any(c=>c.Type==ClaimConstants.Permission && c.Value == rolePermission.Name))
+                if (!currentClaims.Any(c => c.Type == ClaimConstants.Permission && c.Value == rolePermission.Name))
                 {
                     await _applicationDbContext.RoleClaims.AddAsync(new ApplicationRoleClaim
                     {
@@ -85,6 +87,35 @@ namespace Infrastructure.Contexts
                     }, ct);
                     await _applicationDbContext.SaveChangesAsync(ct);
                 }
+            }
+        }
+
+        private async Task InitializeAdminUserAsync()
+        {
+            if (string.IsNullOrEmpty(_tenantInfoContextAccessor.MultiTenantContext.TenantInfo.Email)) return;
+
+            // Create Default Admin User
+            if (await _userManager.Users.SingleOrDefaultAsync(user => user.Email == _tenantInfoContextAccessor.MultiTenantContext.TenantInfo.Email) is not ApplicationUser adminUser)
+            {
+                adminUser = new ApplicationUser()
+                {
+                    FirstName = TenancyConstants.FirstName,
+                    LastName = TenancyConstants.LastName,
+                    Email = _tenantInfoContextAccessor.MultiTenantContext.TenantInfo.Email,
+                    UserName = _tenantInfoContextAccessor.MultiTenantContext.TenantInfo.Email,
+                    NormalizedEmail = _tenantInfoContextAccessor.MultiTenantContext.TenantInfo.Email.ToUpperInvariant(),
+                    NormalizedUserName = _tenantInfoContextAccessor.MultiTenantContext.TenantInfo.Email.ToUpperInvariant(),
+                    EmailConfirmed = true,
+                    PhoneNumberConfirmed = true,
+                    IsActive = true,
+                };
+                var passwordHasher = new PasswordHasher<ApplicationUser>();
+                adminUser.PasswordHash = passwordHasher.HashPassword(adminUser, TenancyConstants.DefaultPassword);
+                await _userManager.CreateAsync(adminUser);
+            }
+            if (!await _userManager.IsInRoleAsync(adminUser, RoleConstants.Admin))
+            {
+                await _userManager.AddToRoleAsync(adminUser, RoleConstants.Admin);
             }
         }
     }
